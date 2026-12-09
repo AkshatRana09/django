@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FloodNow — Urban Flood Nowcasting Dashboard</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+  <style>
+    :root {
+      --bg-dark: #0f172a;
+      --bg-panel: #1e293b;
+      --bg-card: #273548;
+      --border: #334155;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --accent: #38bdf8;
+      --low: #22c55e;
+      --moderate: #eab308;
+      --high: #f97316;
+      --severe: #ef4444;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg-dark);
+      color: var(--text-main);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Header */
+    header {
+      height: 54px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: 0.3px;
+    }
+    .brand-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+    }
+    .header-metrics {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+    }
+    .metric-pill {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 999px;
+      color: var(--text-main);
+      font-weight: 500;
+    }
+    .metric-pill.alert {
+      border-color: rgba(239, 68, 68, 0.5);
+      background: rgba(239, 68, 68, 0.15);
+      color: #fca5a5;
+    }
+    .header-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    select, button {
+      background: var(--bg-card);
+      color: var(--text-main);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 0.82rem;
+      cursor: pointer;
+    }
+    button.primary {
+      background: #0284c7;
+      border-color: #0369a1;
+      font-weight: 600;
+    }
+    button.primary:hover { background: #0369a1; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* Main layout */
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 350px;
+      min-height: 0;
+    }
+    .map-wrap {
+      position: relative;
+      height: 100%;
+      background: #0b1322;
+    }
+    #map { width: 100%; height: 100%; background: #0f172a; }
+
+    /* Timeline control bar overlaid on bottom of map */
+    .timeline-bar {
+      position: absolute;
+      bottom: 18px;
+      left: 18px;
+      right: 18px;
+      z-index: 1000;
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+    .play-btn {
+      width: 36px; height: 36px;
+      border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--accent);
+      color: #0f172a;
+      border: none;
+      font-weight: 700;
+      font-size: 0.9rem;
+      flex-shrink: 0;
+    }
+    .lead-badge {
+      min-width: 82px;
+      text-align: center;
+      font-weight: 700;
+      font-size: 0.95rem;
+      color: var(--accent);
+      background: var(--bg-card);
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+    .slider-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .ticks {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.7rem;
+      color: var(--text-muted);
+    }
+
+    /* Legend */
+    .legend-card {
+      position: absolute;
+      top: 14px;
+      left: 56px;
+      z-index: 1000;
+      background: rgba(15, 23, 42, 0.90);
+      backdrop-filter: blur(6px);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.74rem;
+      line-height: 1.45;
+      max-width: 245px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    }
+    .legend-title {
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      font-size: 0.68rem;
+      color: var(--text-muted);
+      margin-top: 6px;
+      margin-bottom: 3px;
+    }
+    .legend-title:first-child { margin-top: 0; }
+    .legend-row { display: flex; align-items: center; gap: 6px; }
+    .swatch { width: 12px; height: 10px; border-radius: 2px; display: inline-block; }
+    .line-swatch { width: 14px; height: 3px; display: inline-block; border-radius: 2px; }
+
+    /* Side panel */
+    aside {
+      background: var(--bg-panel);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .panel-header {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .panel-header h2 {
+      font-size: 0.95rem;
+      font-weight: 700;
+    }
+    .panel-subtitle {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+    .risk-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .risk-item {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      cursor: pointer;
+      transition: border-color 0.15s, transform 0.12s;
+    }
+    .risk-item:hover {
+      border-color: var(--accent);
+      transform: translateY(-1px);
+    }
+    .risk-item-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 5px;
+    }
+    .risk-name { font-weight: 600; font-size: 0.86rem; }
+    .badge {
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .badge-low { background: rgba(34, 197, 94, 0.18); color: #86efac; }
+    .badge-moderate { background: rgba(234, 179, 8, 0.22); color: #fde047; }
+    .badge-high { background: rgba(249, 115, 22, 0.22); color: #fdba74; }
+    .badge-severe { background: rgba(239, 68, 68, 0.24); color: #fca5a5; }
+    .risk-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .panel-footer {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    /* Pulsing red marker for flooded nodes */
+    .flood-pulse {
+      position: relative;
+      width: 16px;
+      height: 16px;
+    }
+    .flood-pulse-core {
+      position: absolute;
+      top: 3px; left: 3px;
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: #ef4444;
+      border: 2px solid #ffffff;
+      box-shadow: 0 0 8px #ef4444;
+    }
+    .flood-pulse-ring {
+      position: absolute;
+      top: 0; left: 0;
+      width: 16px; height: 16px;
+      border-radius: 50%;
+      border: 2px solid #ef4444;
+      animation: pulse-ring 1.4s ease-out infinite;
+    }
+    @keyframes pulse-ring {
+      0% { transform: scale(0.7); opacity: 0.95; }
+      100% { transform: scale(2.4); opacity: 0; }
+    }
+
+    /* Leaflet dark popup polish */
+    .leaflet-popup-content-wrapper, .leaflet-popup-tip {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #334155;
+    }
+    .popup-title { font-weight: 700; font-size: 0.88rem; margin-bottom: 4px; color: #38bdf8; }
+    .popup-stat { font-size: 0.78rem; margin-bottom: 2px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>FloodNow</span>
+      <span style="font-weight:400; color:var(--text-muted); font-size:0.85rem;">Urban Flood Nowcasting</span>
+    </div>
+
+    <div class="header-metrics">
+      <span class="metric-pill" id="stat-method">Method: --</span>
+      <span class="metric-pill alert" id="stat-flooded">Flooded Nodes: --</span>
+      <span class="metric-pill" id="stat-mb">Mass Bal Err: --</span>
+      <a href="/api/docs/" target="_blank" style="color:var(--accent); text-decoration:none; font-size:0.8rem;">API Docs</a>
+    </div>
+
+    <div class="header-controls">
+      <select id="method-select" title="Nowcast method">
+        <option value="advection" selected>Advection</option>
+        <option value="persistence">Persistence</option>
+        <option value="ensemble">Ensemble</option>
+      </select>
+      <button id="run-btn" class="primary">Run Nowcast</button>
+      <span style="font-size:0.8rem; color:var(--text-muted); margin-left:6px;">{{ request.user.username }}</span>
+      <form method="post" action="{% url 'dashboard:logout' %}" style="display:inline;">
+        {% csrf_token %}
+        <button type="submit" title="Sign out">Sign Out</button>
+      </form>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <div class="map-wrap">
+      <div id="map"></div>
+
+      <div class="legend-card">
+        <div class="legend-title">Subcatchment Risk</div>
+        <div class="legend-row"><span class="swatch" style="background:#22c55e"></span> Low (&lt;50 m&sup3;)</div>
+        <div class="legend-row"><span class="swatch" style="background:#eab308"></span> Moderate (50&ndash;200 m&sup3;)</div>
+        <div class="legend-row"><span class="swatch" style="background:#f97316"></span> High (200&ndash;500 m&sup3;)</div>
+        <div class="legend-row"><span class="swatch" style="background:#ef4444"></span> Severe (&ge;500 m&sup3;)</div>
+
+        <div class="legend-title">Conduit Capacity Ratio</div>
+        <div class="legend-row"><span class="line-swatch" style="background:#22c55e"></span> &lt; 0.50 (Free flow)</div>
+        <div class="legend-row"><span class="line-swatch" style="background:#eab308"></span> 0.50 &ndash; 0.85 (Moderate)</div>
+        <div class="legend-row"><span class="line-swatch" style="background:#f97316"></span> 0.85 &ndash; 0.99 (Near full)</div>
+        <div class="legend-row"><span class="line-swatch" style="background:#ef4444"></span> &ge; 1.00 (Surcharged)</div>
+
+        <div class="legend-title">Nodes &amp; Rainfall</div>
+        <div class="legend-row"><span class="swatch" style="background:#ef4444; border-radius:50%;"></span> Pulsing Red: Flooded Node</div>
+        <div class="legend-row"><span class="swatch" style="background:#06b6d4; border-radius:50%;"></span> Outfall / Rain Gauge</div>
+        <div class="legend-row"><span class="swatch" style="background:linear-gradient(90deg,#38bdf8,#facc15,#ec4899);"></span> Rain Intensity (mm/hr)</div>
+      </div>
+
+      <div class="timeline-bar">
+        <button id="play-btn" class="play-btn" title="Play / Pause forecast">&#9654;</button>
+        <div class="lead-badge" id="lead-badge">T + 0m</div>
+        <div class="slider-wrap">
+          <input id="lead-slider" type="range" min="0" max="120" step="10" value="0" />
+          <div class="ticks">
+            <span>0m</span><span>20m</span><span>40m</span><span>60m</span><span>80m</span><span>100m</span><span>120m</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <aside>
+      <div class="panel-header">
+        <h2>Top 10 Highest-Risk Locations</h2>
+        <div class="panel-subtitle">Peak predicted flood volume &amp; ETA across 0&ndash;120 min</div>
+      </div>
+      <div class="risk-list" id="risk-list">
+        <div style="color:var(--text-muted); font-size:0.84rem; padding:12px;">Loading forecast...</div>
+      </div>
+      <div class="panel-footer">
+        <span id="last-updated">Updated: --</span>
+        <span id="refresh-countdown">Auto-refresh: 60s</span>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    // Initialize Leaflet Map
+    const map = L.map("map", { zoomControl: true }).setView([12.968, 77.5985], 14);
+
+    const darkCanvasLayer = L.layerGroup([
+      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
+        attribution: "&copy; Esri, HERE, Garmin, OpenStreetMap contributors",
+        maxNativeZoom: 16,
+        maxZoom: 19,
+      }),
+      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", {
+        maxNativeZoom: 16,
+        maxZoom: 19,
+      }),
+    ]).addTo(map);
+
+    const streetLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+      attribution: "&copy; Esri, OpenStreetMap contributors",
+      maxNativeZoom: 18,
+      maxZoom: 19,
+    });
+
+    // Layer Groups
+    const rainfallLayer = L.layerGroup().addTo(map);
+    const subcatchmentLayer = L.layerGroup().addTo(map);
+    const conduitLayer = L.layerGroup().addTo(map);
+    const nodeLayer = L.layerGroup().addTo(map);
+    const gaugeLayer = L.layerGroup().addTo(map);
+
+    L.control.layers(
+      {
+        "Dark Gray City": darkCanvasLayer,
+        "Street Map": streetLayer,
+      },
+      {
+        "Rainfall Overlay": rainfallLayer,
+        "Risk Subcatchments": subcatchmentLayer,
+        "Drainage Conduits": conduitLayer,
+        "Drainage Nodes": nodeLayer,
+        "Rain Gauges": gaugeLayer,
+      },
+      { position: "topright", collapsed: true }
+    ).addTo(map);
+
+    // State
+    let networkData = null;
+    let nowcastData = null;
+    let floodFramesByLead = {};
+    const urlLead = new URLSearchParams(window.location.search).get("lead");
+    let currentLead = urlLead !== null ? Math.min(120, Math.max(0, Math.round(parseInt(urlLead, 10) / 10) * 10)) : 30;
+    let playTimer = null;
+    let refreshSeconds = 60;
+    let networkFitted = false;
+
+    const RISK_COLORS = {
+      low: "#22c55e",
+      moderate: "#eab308",
+      high: "#f97316",
+      severe: "#ef4444",
+    };
+
+    function capacityColor(ratio) {
+      if (ratio >= 1.0) return "#ef4444";
+      if (ratio >= 0.85) return "#f97316";
+      if (ratio >= 0.50) return "#eab308";
+      return "#22c55e";
+    }
+
+    function rainfallColor(mmHr) {
+      if (mmHr < 2) return null;
+      if (mmHr < 15) return "rgba(56, 189, 248, 0.35)";
+      if (mmHr < 35) return "rgba(59, 130, 246, 0.45)";
+      if (mmHr < 60) return "rgba(250, 204, 21, 0.52)";
+      if (mmHr < 85) return "rgba(249, 115, 22, 0.58)";
+      return "rgba(236, 72, 153, 0.65)";
+    }
+
+    function renderRainfall(leadMin) {
+      rainfallLayer.clearLayers();
+      if (!nowcastData || !nowcastData.frames) return;
+      const frame = nowcastData.frames.find((f) => f.lead_time_min === leadMin);
+      if (!frame || !frame.grid) return;
+
+      const g = frame.grid;
+      const dLat = (g.max_lat - g.min_lat) / g.rows;
+      const dLon = (g.max_lon - g.min_lon) / g.cols;
+
+      for (let r = 0; r < g.rows; r++) {
+        const lat0 = g.min_lat + r * dLat;
+        const lat1 = lat0 + dLat;
+        for (let c = 0; c < g.cols; c++) {
+          const val = g.data[r][c];
+          const color = rainfallColor(val);
+          if (!color) continue;
+          const lon0 = g.min_lon + c * dLon;
+          const lon1 = lon0 + dLon;
+          L.rectangle([[lat0, lon0], [lat1, lon1]], {
+            stroke: false,
+            fillColor: color,
+            fillOpacity: 1.0,
+            interactive: false,
+          }).addTo(rainfallLayer);
+        }
+      }
+    }
+
+    function buildSparklineSvg(series, maxDepth) {
+      if (!series || series.length === 0) return "";
+      const w = 220, h = 65, pad = 6;
+      const maxY = Math.max(maxDepth * 1.2, ...series.map((s) => s.depth_m), 0.5);
+      const pts = series.map((s, idx) => {
+        const x = pad + (idx / Math.max(1, series.length - 1)) * (w - 2 * pad);
+        const y = h - pad - (s.depth_m / maxY) * (h - 2 * pad);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(" ");
+      const threshY = h - pad - (maxDepth / maxY) * (h - 2 * pad);
+      return `
+        <svg width="${w}" height="${h}" style="margin-top:6px; background:#0f172a; border-radius:4px;">
+          <line x1="${pad}" y1="${threshY.toFixed(1)}" x2="${w - pad}" y2="${threshY.toFixed(1)}"
+                stroke="#ef4444" stroke-dasharray="3,3" stroke-width="1" />
+          <polyline fill="none" stroke="#38bdf8" stroke-width="2" points="${pts}" />
+        </svg>
+        <div style="font-size:0.68rem; color:#94a3b8;">Dashed red = max_depth (${maxDepth.toFixed(1)} m)</div>
+      `;
+    }
+
+    function renderFloodLead(leadMin) {
+      subcatchmentLayer.clearLayers();
+      conduitLayer.clearLayers();
+      nodeLayer.clearLayers();
+
+      const flood = floodFramesByLead[leadMin];
+      if (!networkData) return;
+
+      const riskBySub = {};
+      const condResById = {};
+      const nodeResById = {};
+      let floodedCount = 0;
+
+      if (flood) {
+        for (const rz of flood.risk_zones) riskBySub[rz.subcatchment_id] = rz;
+        for (const cr of flood.conduits) condResById[cr.conduit_id] = cr;
+        for (const nr of flood.nodes) {
+          nodeResById[nr.node_id] = nr;
+          if (nr.is_flooded) floodedCount++;
+        }
+      }
+
+      document.getElementById("stat-flooded").textContent = `Flooded Nodes: ${floodedCount}`;
+
+      // 1. Subcatchment Polygons
+      for (const sub of networkData.subcatchments) {
+        if (!sub.geometry) continue;
+        const rz = riskBySub[sub.id];
+        const level = rz ? rz.risk_level : "low";
+        const vol = rz ? rz.flood_volume_m3 : 0;
+        const color = RISK_COLORS[level] || "#22c55e";
+
+        const layer = L.geoJSON(sub.geometry, {
+          style: {
+            color: color,
+            weight: 1.5,
+            opacity: 0.85,
+            fillColor: color,
+            fillOpacity: level === "low" ? 0.14 : 0.34,
+          },
+        });
+        layer.bindPopup(
+          `<div class="popup-title">${sub.name}</div>
+           <div class="popup-stat">Risk Level: <strong style="color:${color}">${level.toUpperCase()}</strong></div>
+           <div class="popup-stat">Flood Volume: ${vol.toFixed(1)} m&sup3;</div>
+           <div class="popup-stat">Imperviousness: ${(sub.imperviousness * 100).toFixed(0)}% | CN: ${sub.curve_number}</div>`
+        );
+        layer.addTo(subcatchmentLayer);
+      }
+
+      // 2. Drainage Conduits
+      for (const c of networkData.conduits) {
+        const cr = condResById[c.id];
+        const ratio = cr ? cr.capacity_ratio : 0;
+        const flow = cr ? cr.flow_m3s : 0;
+        const color = capacityColor(ratio);
+        const weight = Math.max(2.5, Math.min(7, c.diameter_m * 3.0));
+
+        const line = L.polyline([[c.from_lat, c.from_lon], [c.to_lat, c.to_lon]], {
+          color: color,
+          weight: weight,
+          opacity: 0.9,
+        });
+        line.bindPopup(
+          `<div class="popup-title">${c.name} (${c.from_node_name} &rarr; ${c.to_node_name})</div>
+           <div class="popup-stat">Flow: ${flow.toFixed(2)} m&sup3;/s</div>
+           <div class="popup-stat">Capacity Ratio: <strong>${(ratio * 100).toFixed(0)}%</strong></div>
+           <div class="popup-stat">Diameter: ${c.diameter_m} m | Blockage: ${(c.blockage * 100).toFixed(0)}%</div>`
+        );
+        line.addTo(conduitLayer);
+      }
+
+      // 3. Drainage Nodes
+      for (const n of networkData.nodes) {
+        const nr = nodeResById[n.id];
+        const isFlooded = nr ? nr.is_flooded : false;
+        const depth = nr ? nr.depth_m : 0;
+        const floodRate = nr ? nr.flooding_rate_m3s : 0;
+
+        let marker;
+        if (isFlooded) {
+          const pulseIcon = L.divIcon({
+            className: "",
+            iconSize: [16, 16],
+            iconAnchor: [8, 8],
+            html: '<div class="flood-pulse"><div class="flood-pulse-ring"></div><div class="flood-pulse-core"></div></div>',
+          });
+          marker = L.marker([n.lat, n.lon], { icon: pulseIcon, zIndexOffset: 500 });
+        } else {
+          const isOutfall = n.node_type === "outfall";
+          marker = L.circleMarker([n.lat, n.lon], {
+            radius: isOutfall ? 6 : 4,
+            color: isOutfall ? "#06b6d4" : "#cbd5e1",
+            fillColor: isOutfall ? "#0891b2" : "#334155",
+            fillOpacity: 0.9,
+            weight: 1.5,
+          });
+        }
+
+        marker.bindPopup(() => {
+          const container = document.createElement("div");
+          container.innerHTML = `
+            <div class="popup-title">${n.name} (${n.node_type})</div>
+            <div class="popup-stat">Depth: <strong>${depth.toFixed(2)} m</strong> / Max: ${n.max_depth.toFixed(2)} m</div>
+            <div class="popup-stat">Flooding Rate: ${floodRate.toFixed(3)} m&sup3;/s</div>
+            <div id="spark-${n.id}" style="color:#94a3b8; font-size:0.74rem;">Loading hydrograph...</div>
+          `;
+          fetch(`/api/timeseries/node/${n.id}/`)
+            .then((r) => r.json())
+            .then((ts) => {
+              const target = container.querySelector(`#spark-${n.id}`);
+              if (target && ts.series) {
+                target.innerHTML = buildSparklineSvg(ts.series, n.max_depth);
+              }
+            })
+            .catch(() => {});
+          return container;
+        });
+        marker.addTo(nodeLayer);
+      }
+    }
+
+    function renderGauges(gauges) {
+      gaugeLayer.clearLayers();
+      for (const g of gauges) {
+        const val = g.latest_intensity_mm_hr ?? 0;
+        const m = L.circleMarker([g.lat, g.lon], {
+          radius: 6,
+          color: "#ffffff",
+          fillColor: "#06b6d4",
+          fillOpacity: 0.95,
+          weight: 2,
+        });
+        m.bindTooltip(`${g.name}: ${val.toFixed(1)} mm/hr`, { direction: "top" });
+        m.addTo(gaugeLayer);
+      }
+    }
+
+    function renderTopRiskPanel(topList) {
+      const el = document.getElementById("risk-list");
+      if (!topList || topList.length === 0) {
+        el.innerHTML = '<div style="color:var(--text-muted); padding:12px;">No risk predictions available.</div>';
+        return;
+      }
+      el.innerHTML = topList.map((loc, idx) => {
+        const etaText = loc.eta_to_flood_min !== null && loc.eta_to_flood_min !== undefined
+          ? `ETA +${loc.eta_to_flood_min} min`
+          : "No node overflow";
+        return `
+          <div class="risk-item" onclick="focusLocation(${loc.lat}, ${loc.lon})">
+            <div class="risk-item-top">
+              <span class="risk-name">${idx + 1}. ${loc.name}</span>
+              <span class="badge badge-${loc.peak_risk_level}">${loc.peak_risk_level}</span>
+            </div>
+            <div class="risk-meta">
+              <span>Peak: <strong>${loc.peak_flood_volume_m3.toFixed(0)} m&sup3;</strong> (+${loc.peak_lead_min ?? 0}m)</span>
+              <span style="color:${loc.eta_to_flood_min !== null ? '#fca5a5' : '#94a3b8'}">${etaText}</span>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    window.focusLocation = function (lat, lon) {
+      map.flyTo([lat, lon], 15, { duration: 0.5 });
+    };
+
+    function updateLead(leadMin) {
+      currentLead = leadMin;
+      document.getElementById("lead-badge").textContent = `T + ${leadMin}m`;
+      document.getElementById("lead-slider").value = leadMin;
+      renderRainfall(leadMin);
+      renderFloodLead(leadMin);
+    }
+
+    async function loadAllData() {
+      try {
+        const [netRes, ncRes, floodRes, gaugeRes] = await Promise.all([
+          fetch("/api/network/"),
+          fetch("/api/nowcast/latest/"),
+          fetch("/api/flood/latest/"),
+          fetch("/api/gauges/"),
+        ]);
+
+        if (netRes.ok) {
+          networkData = await netRes.json();
+          if (!networkFitted && networkData.nodes.length > 0) {
+            const bounds = L.latLngBounds(networkData.nodes.map((n) => [n.lat, n.lon]));
+            map.fitBounds(bounds.pad(0.08));
+            networkFitted = true;
+          }
+        }
+        if (ncRes.ok) {
+          nowcastData = await ncRes.json();
+        }
+        if (gaugeRes.ok) {
+          const gd = await gaugeRes.json();
+          renderGauges(gd.results || gd);
+        }
+        if (floodRes.ok) {
+          const fd = await floodRes.json();
+          // Group full flood payload by lead_time_min
+          floodFramesByLead = {};
+          const leads = fd.available_leads || [];
+          for (const lead of leads) {
+            floodFramesByLead[lead] = {
+              nodes: fd.nodes.filter((n) => n.lead_time_min === lead),
+              conduits: fd.conduits.filter((c) => c.lead_time_min === lead),
+              risk_zones: fd.risk_zones.filter((r) => r.lead_time_min === lead),
+            };
+          }
+
+          if (fd.simulation) {
+            document.getElementById("stat-method").textContent = `Method: ${fd.simulation.method}`;
+            document.getElementById("stat-mb").textContent =
+              `Mass Bal Err: ${(fd.simulation.mass_balance_rel_error * 100).toFixed(4)}%`;
+          }
+          renderTopRiskPanel(fd.top_risk_locations);
+          document.getElementById("last-updated").textContent =
+            `Updated: ${new Date().toLocaleTimeString()}`;
+        }
+
+        updateLead(currentLead);
+      } catch (err) {
+        console.error("Failed loading FloodNow data:", err);
+      }
+    }
+
+    // Slider & Play/Pause
+    const slider = document.getElementById("lead-slider");
+    slider.addEventListener("input", (e) => updateLead(parseInt(e.target.value, 10)));
+
+    const playBtn = document.getElementById("play-btn");
+    playBtn.addEventListener("click", () => {
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+        playBtn.innerHTML = "&#9654;";
+      } else {
+        playBtn.innerHTML = "&#10074;&#10074;";
+        playTimer = setInterval(() => {
+          const next = currentLead >= 120 ? 0 : currentLead + 10;
+          updateLead(next);
+        }, 1200);
+      }
+    });
+
+    // Run Nowcast button
+    const runBtn = document.getElementById("run-btn");
+    runBtn.addEventListener("click", async () => {
+      runBtn.disabled = true;
+      runBtn.textContent = "Running...";
+      try {
+        const method = document.getElementById("method-select").value;
+        const res = await fetch("/api/run/", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRFToken": "{{ csrf_token }}",
+          },
+          body: JSON.stringify({ method }),
+        });
+        if (res.ok) {
+          refreshSeconds = 60;
+          await loadAllData();
+        }
+      } finally {
+        runBtn.disabled = false;
+        runBtn.textContent = "Run Nowcast";
+      }
+    });
+
+    // Auto-refresh every 60s
+    setInterval(() => {
+      refreshSeconds -= 1;
+      if (refreshSeconds <= 0) {
+        refreshSeconds = 60;
+        loadAllData();
+      }
+      document.getElementById("refresh-countdown").textContent = `Auto-refresh: ${refreshSeconds}s`;
+    }, 1000);
+
+    loadAllData();
+  </script>
+</body>
+</html>
